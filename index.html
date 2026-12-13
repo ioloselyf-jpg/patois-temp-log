@@ -195,6 +195,7 @@ const STAFF_KEY='patois-temps-staff'
 let savedStaff='';try{savedStaff=localStorage.getItem(STAFF_KEY)||''}catch(e){}
 const G={temps:{tab:AREAS[0]||'history',session:'',staffName:savedStaff,readings:{},actions:{},submitted:{},unitHist:{},histFrom:'',histTo:'',histArea:'all',histLoaded:false,histLoading:false,histRows:[],calDraft:{probe_name:'',ice_temp:'',boil_temp:'',staff_name:savedStaff,notes:'',corrective_action:''},calItems:[],calLoaded:false,calLoading:false,calSaving:false}}
 
+const sk=(id,sess)=>todayStr()+'|'+id+'|'+(sess===undefined?G.temps.session:sess)
 let updateSubmit=()=>{}
 function getTempStatus(unit,val){
   if(val===''||val===null||val===undefined)return'empty'
@@ -219,7 +220,7 @@ function renderTemps(app){
   const h=new Date().getHours()
   if(!T.session)T.session=h<11?'Opening':h<16?'Midday':'Closing'
   const units=UNITS.filter(u=>u.area===T.tab&&!u.retired)
-  const logged=units.filter(u=>T.submitted[u.id]).length
+  const logged=units.filter(u=>T.submitted[sk(u.id)]).length
 
   const hero=el('div','hero')
   hero.innerHTML=`<div class="ht">Temp <span class="r">Log</span></div><div class="hero-sub">UK Food Safety — Every Service — All times UK</div>`
@@ -236,7 +237,7 @@ function renderTemps(app){
   const sbtns=el('div','sess-btns')
   ;['Opening','Midday','Closing'].forEach(s=>{
     const b=el('button','sess-btn'+(T.session===s?' on':''));b.textContent=s
-    b.onclick=()=>{T.session=s;render()};sbtns.appendChild(b)
+    b.onclick=()=>{T.sessionManual=true;if(T.session!==s){T.session=s;T.readings={};T.actions={}}render()};sbtns.appendChild(b)
   })
   const sl2=el('div','session-lbl');sl2.textContent='Logged by:'
   const sinp=el('input','txt-input');sinp.placeholder='Your name…';sinp.value=T.staffName;sinp.style.cssText='max-width:200px;flex:none'
@@ -247,7 +248,7 @@ function renderTemps(app){
   AREAS.forEach(key=>{
     const t=el('button','tab'+(T.tab===key?' on':''))
     const items=UNITS.filter(u=>u.area===key&&!u.retired)
-    const d=items.filter(u=>T.submitted[u.id]).length
+    const d=items.filter(u=>T.submitted[sk(u.id)]).length
     t.innerHTML=`${areaLabel(key)}<span class="tab-ct">${d}/${items.length} logged</span>`
     t.onclick=()=>{T.tab=key;render()};tabs.appendChild(t)
   })
@@ -266,7 +267,7 @@ function renderTemps(app){
     const val=T.readings[unit.id]
     const action=T.actions[unit.id]||''
     const s=getTempStatus(unit,val)
-    const isLogged=!!T.submitted[unit.id]
+    const isLogged=!!T.submitted[sk(unit.id)]
     const card=el('div','unit-card'+(s!=='empty'?' '+s:''))
 
     const uhdr=el('div','unit-hdr')
@@ -342,7 +343,7 @@ function renderTemps(app){
   sum.innerHTML=`<strong>${logged}/${units.length}</strong> units logged this ${T.session} service`
   const filledCount=units.filter(u=>{const r=T.readings[u.id];return r!==undefined&&r!==''&&r!=='-'&&!isNaN(parseFloat(r))}).length
   const subbtn=el('button','submit-all')
-  updateSubmit=()=>{const fc=units.filter(u=>{const r=T.readings[u.id];return r!==undefined&&r!==''&&r!=='-'&&!isNaN(parseFloat(r))&&!T.submitted[u.id]}).length;subbtn.disabled=fc===0}
+  updateSubmit=()=>{const fc=units.filter(u=>{const r=T.readings[u.id];return r!==undefined&&r!==''&&r!=='-'&&!isNaN(parseFloat(r))&&!T.submitted[sk(u.id)]}).length;subbtn.disabled=fc===0}
   subbtn.textContent=`Submit All ${areaLabel(T.tab).replace(/^\S+\s/,'')} Readings`
   updateSubmit()
   subbtn.onclick=()=>logAllTemps(units)
@@ -525,7 +526,7 @@ async function logSingleTemp(unit){
   const row={unit_id:unit.id,unit_name:unit.name,area:unit.area,session:T.session,temperature:parseFloat(val),corrective_action:T.actions[unit.id]||null,staff_name:T.staffName.trim(),logged_at:new Date().toISOString(),log_date:todayStr()}
   const{error}=await db.from(TEMP_TABLE).insert(row)
   if(error){alert('Error: '+error.message);return}
-  T.submitted[unit.id]=true
+  T.submitted[sk(unit.id)]=true
   if(!T.unitHist[unit.id])T.unitHist[unit.id]=[]
   T.unitHist[unit.id].unshift(row);render()
 }
@@ -534,7 +535,7 @@ async function logAllTemps(units){
   const T=G.temps
   if(!db){alert('Not connected to the database yet.');return}
   if(!T.staffName.trim()){alert('Please enter your name.');return}
-  const toLog=units.filter(u=>T.readings[u.id]&&T.readings[u.id]!=='-'&&!isNaN(parseFloat(T.readings[u.id]))&&!T.submitted[u.id])
+  const toLog=units.filter(u=>T.readings[u.id]&&T.readings[u.id]!=='-'&&!isNaN(parseFloat(T.readings[u.id]))&&!T.submitted[sk(u.id)])
   for(const u of toLog){
     const s=getTempStatus(u,T.readings[u.id])
     if((s==='warn'||s==='danger')&&!T.actions[u.id]?.trim()){alert('Add corrective action for '+u.name);return}
@@ -543,18 +544,33 @@ async function logAllTemps(units){
   if(!rows.length)return
   const{error}=await db.from(TEMP_TABLE).insert(rows)
   if(error){alert('Error: '+error.message);return}
-  rows.forEach(r=>{T.submitted[r.unit_id]=true;if(!T.unitHist[r.unit_id])T.unitHist[r.unit_id]=[];T.unitHist[r.unit_id].unshift(r)})
+  rows.forEach(r=>{T.submitted[sk(r.unit_id,r.session)]=true;if(!T.unitHist[r.unit_id])T.unitHist[r.unit_id]=[];T.unitHist[r.unit_id].unshift(r)})
   render()
 }
 
+async function loadToday(){
+  if(!db)return
+  const{data}=await db.from(TEMP_TABLE).select('*').eq('log_date',todayStr()).order('logged_at',{ascending:false})
+  const T=G.temps;T.unitHist={};T.submitted={}
+  ;(data||[]).forEach(row=>{T.submitted[sk(row.unit_id,row.session)]=true;if(!T.unitHist[row.unit_id])T.unitHist[row.unit_id]=[];T.unitHist[row.unit_id].push(row)})
+}
+const sessNow=()=>{const h=new Date().getHours();return h<11?'Opening':h<16?'Midday':'Closing'}
 async function init(){
   render()
   if(!db)return
-  const{data}=await db.from(TEMP_TABLE).select('*').eq('log_date',todayStr()).order('logged_at',{ascending:false})
-  ;(data||[]).forEach(row=>{if(!G.temps.unitHist[row.unit_id])G.temps.unitHist[row.unit_id]=[];G.temps.unitHist[row.unit_id].push(row)})
+  await loadToday()
   render()
-  db.channel('patois-temps').on('postgres_changes',{event:'INSERT',schema:'public',table:TEMP_TABLE},p=>{const r=p.new;if(!G.temps.unitHist[r.unit_id])G.temps.unitHist[r.unit_id]=[];G.temps.unitHist[r.unit_id].unshift(r);const a=document.activeElement;if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))render()}).subscribe()
+  db.channel('patois-temps').on('postgres_changes',{event:'INSERT',schema:'public',table:TEMP_TABLE},p=>{const r=p.new;G.temps.submitted[sk(r.unit_id,r.session)]=true;if(!G.temps.unitHist[r.unit_id])G.temps.unitHist[r.unit_id]=[];G.temps.unitHist[r.unit_id].unshift(r);const a=document.activeElement;if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))render()}).subscribe()
 }
+// iPhone Safari keeps tabs alive for hours: on resume, refresh today's data and the auto-picked service
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState!=='visible')return
+  const T=G.temps
+  if(!T.sessionManual){const n=sessNow();if(T.session!==n){T.session=n;T.readings={};T.actions={}}}
+  await loadToday()
+  const a=document.activeElement
+  if(!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))render()
+})
 init()
 </script>
 </body>
